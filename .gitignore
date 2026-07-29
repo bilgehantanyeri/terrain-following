@@ -1,0 +1,51 @@
+# --- MATLAB autosave / temporary files ---
+*.asv
+*.m~
+*.mex*
+slprj/
+
+# --- Generated large result files (the scripts reproduce them) ---
+# mc_v2_results.mat is ~28 MB of Monte Carlo output and is not committed.
+*.mat
+# Benchmark input data is small and required for reproducibility, so keep it.
+!downRangeVsMaxElev_20.mat
+
+# --- LaTeX intermediates (rapor/) ---
+*.aux
+*.log
+*.out
+*.toc
+*.bbl
+*.blg
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+*.nav
+*.snm
+*.vrb
+
+# --- Python artefacts (figure generation scripts under rapor/figures) ---
+__pycache__/
+*.pyc
+
+# --- Personal editor settings (not shared) ---
+.claude/settings.local.json
+
+# --- Operating system ---
+Thumbs.db
+.DS_Store
+desktop.ini
+demo_figs/
+
+# --- Internal working notes, not part of the published artefact ---
+study_d/RAPOR_d_kesin.md
+rapor/KISALTMA_PLANI.md
+rapor/tez/
+preamble.tex
+monte_carlo_v1_main_legacy.m
+
+# --- Paper source, kept out of the code repository ---
+rapor/
+
+# --- Agent guidance, not part of the published artefact ---
+CLAUDE.md
