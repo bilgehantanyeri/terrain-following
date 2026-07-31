@@ -134,8 +134,19 @@ Run each script from its own directory so the relative paths resolve.
 | Case study 1 (fixed path, velocity only) | `benchmark/scenario1.m` |
 | Case study 2 (uniform horizontal grid NLP) | `benchmark/scenario2.m` |
 | Case study 3 (deterministic horizontal grid NLP) | `benchmark/scenario3.m` |
-| Monte Carlo campaign | `monte_carlo_main.m`, then `mc_figures.m` |
+| Monte Carlo campaign | `MC_N_OVERRIDE = 10000; monte_carlo_main` |
+| Monte Carlo figures, without re-running | `mc_figures` |
 | A single Monte Carlo figure | `mc_figures('mc_results.mat', 'figs_pub', 'time')` |
+
+`cfg.N_runs` in `monte_carlo_main.m` defaults to 2000; the campaign reported in the paper is the
+10,000-run one set with `MC_N_OVERRIDE` as above. The script sets the `TF_REACH` flag itself, so the
+launch tube spacing is selected the same way as in the benchmark scenarios.
+
+Each sampled initial state is screened against three necessary conditions before the planner is
+called: a maximum-effort pull-up must clear the terrain, the terrain must not block the descent cone
+into the exit point, and idle-thrust braking must be able to slow the aircraft to the speeds the
+terrain ahead admits. States that fail are redrawn, so the console reports tens of thousands of
+rejected draws for 10,000 retained scenarios; that is expected, not an error.
 
 Each benchmark scenario prints a summary and the corresponding LaTeX table row for all 20 terrains.
 `mc_figures` also echoes the computation-time statistics (median, mean, 90th and 99th percentile)
