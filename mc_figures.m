@@ -10,8 +10,8 @@ function mc_figures(src, out_dir, only)
 %                                                   % ('limits' / 'coverage' / 'all')
 %
 %  Files produced (in out_dir, named as in the paper's \includegraphics calls):
-%    monte_carlo_computational_time_histog_v4.png     -> paper figure 1
-%    monte_carlo_kinodynamic_limits_histog_v6.png     -> paper figure 2 (2x2)
+%    monte_carlo_computational_time_histog_v5.png     -> paper figure 1
+%    monte_carlo_kinodynamic_limits_histog_v7.png     -> paper figure 2 (2x2)
 %    monte_carlo_ic_coverage_v1.png                   -> supplementary, not in the paper
 %
 %  NOTE: once the Monte Carlo has been run once and mc_results.mat saved,
@@ -95,7 +95,7 @@ function mc_figures(src, out_dir, only)
         xlabel('Computational Execution Time (ms)', 'FontSize', F1.lab, 'Interpreter', 'latex');
         ylabel('Frequency (Number of Runs)', 'FontSize', F1.lab, 'Interpreter', 'latex');
         local_pub_ax(gca, F1.tick);
-        local_pub_save(f, fullfile(out_dir, 'monte_carlo_computational_time_histog_v4.png'), 10, 9.5);
+        local_pub_save(f, fullfile(out_dir, 'monte_carlo_computational_time_histog_v5.png'), 10, 9.5);
     end
 
     % ========== PAPER FIGURE 2: 2x2 constraint usage (for figure*) ==========
@@ -111,9 +111,9 @@ function mc_figures(src, out_dir, only)
         % --- (a) load factor extremes ---
         nexttile; hold on;
         nzx = [results.nz_max];  nzn = [results.nz_min];
-        e = -4:0.1:9;
+        e = -4:0.15:9;
         hx = histcounts(nzx(sel), e);  hn = histcounts(nzn(sel), e);
-        c = e(1:end-1) + 0.05;
+        c = e(1:end-1) + 0.075;
         ic = c > limits.n_work_min + 0.4 & c < limits.n_work_max - 0.4;
         h1 = histogram(nzx(sel), 'BinEdges', e, 'FaceColor', [0.35 0.42 0.90], ...
             'FaceAlpha', 0.75, 'EdgeColor', 'none');
@@ -122,39 +122,46 @@ function mc_figures(src, out_dir, only)
         hl1 = xline(limits.n_work_max, '--', 'Color', [0.2 0.2 0.2], 'LineWidth', 3.5);
         xline(limits.n_work_min, '--', 'Color', [0.2 0.2 0.2], 'LineWidth', 3.5);
         xlim([-4 9]);  ylim([0 1.30 * max([hx(ic), hn(ic), 1])]);   % crop the saturation spikes
-        legend([h1 h2 hl1], {'Max $n_z$', 'Min $n_z$', 'Operational limits'}, ...
+        lg1 = legend([h1 h2 hl1], {'Max $n_z$', 'Min $n_z$', 'Operational limits'}, ...
             'Interpreter', 'latex', 'FontSize', F2.leg, 'Location', 'northeast');
+        lg1.ItemTokenSize = [16 10];   % narrower box: keep it clear of the 4 g saturation bin
+        drawnow;                       % finalize the box size before manual placement
+        ax = gca;  axp = ax.Position;
+        gap = 0.001;                   % distance to the axes frame; 0 = flush against it
+        lg1.Position(1) = axp(1) + axp(3) - lg1.Position(3) - gap;
+        lg1.Position(2) = axp(2) + axp(4) - lg1.Position(4) - gap;
         xlabel('Load Factor, $n_z$ [g]', 'FontSize', F2.lab, 'Interpreter', 'latex');
         ylabel('Frequency', 'FontSize', F2.lab, 'Interpreter', 'latex');
         title('\textbf{(a) Normal Load Factor}', 'FontSize', F2.title, 'Interpreter', 'latex');
         local_pub_ax(gca, F2.tick);
 
-        % --- (b) airspeed extremes ---
+        % --- (b) speed-envelope utilisation (fixed wall at 1) ---
         nexttile; hold on;
-        vmn = [results.v_min];  vmx = [results.v_max];
-        ev = 50:5:380;
-        hv1 = histcounts(vmn(sel), ev);  hv2 = histcounts(vmx(sel), ev);
-        cv = ev(1:end-1) + 2.5;
-        icv = cv > limits.v_stall + 15 & cv < limits.v_max - 15;
-        h3 = histogram(vmn(sel), 'BinEdges', ev, 'FaceColor', [0.45 0.72 0.51], ...
+        flr = 1 ./ [results.stall_ratio];   % v_aero/v at the most stall-critical station
+        cei = [results.ovs_ratio];          % v/v_lim  at the most overspeed-critical station
+        flr = flr(sel);  cei = cei(sel);
+        eR = 0.20:0.01:1.05;
+        hv1 = histcounts(flr, eR);  hv2 = histcounts(cei, eR);
+        cR = eR(1:end-1) + 0.005;
+        icv = cR < 0.96;
+        h3 = histogram(flr, 'BinEdges', eR, 'FaceColor', [0.45 0.72 0.51], ...
             'FaceAlpha', 0.80, 'EdgeColor', 'none');
-        h4 = histogram(vmx(sel), 'BinEdges', ev, 'FaceColor', [0.85 0.65 0.35], ...
+        h4 = histogram(cei, 'BinEdges', eR, 'FaceColor', [0.85 0.65 0.35], ...
             'FaceAlpha', 0.80, 'EdgeColor', 'none');
-        hl3 = xline(limits.v_stall, '--', 'Color', [0.2 0.2 0.2], 'LineWidth', 3.5);
-        xline(limits.v_max, '--', 'Color', [0.2 0.2 0.2], 'LineWidth', 3.5);
-        xlim([50 380]);  ylim([0 1.45 * max([hv1(icv), hv2(icv), 1])]);
-        legend([h3 h4 hl3], {'Min velocity', 'Max velocity', ...
-            'Stall / $v_{max}$ limits'}, 'Interpreter', 'latex', ...
-            'FontSize', F2.leg, 'Location', 'north');
-        xlabel('Velocity Extremes Reached [m/s]', 'FontSize', F2.lab, 'Interpreter', 'latex');
+        hl3 = xline(1.0, '--', 'Color', [0.2 0.2 0.2], 'LineWidth', 3.5);
+        xlim([0.20 1.05]);  ylim([0 1.45 * max([hv1(icv), hv2(icv), 1])]);
+        legend([h3 h4 hl3], {'Stall floor, $v_{aero}/v$', 'Speed ceiling, $v/v_{lim}$', ...
+            'Envelope limit'}, 'Interpreter', 'latex', ...
+            'FontSize', F2.leg, 'Location', 'northwest');
+        xlabel('Speed-Envelope Utilisation [-]', 'FontSize', F2.lab, 'Interpreter', 'latex');
         ylabel('Frequency', 'FontSize', F2.lab, 'Interpreter', 'latex');
-        title('\textbf{(b) True Airspeed}', 'FontSize', F2.title, 'Interpreter', 'latex');
+        title('\textbf{(b) Airspeed Envelope}', 'FontSize', F2.title, 'Interpreter', 'latex');
         local_pub_ax(gca, F2.tick);
 
         % --- (c) terrain clearance (statistical counterpart of Lemma 1) ---
         nexttile; hold on;
         cl = [results.min_cl];  cl = cl(sel);  cl = cl(isfinite(cl));
-        x_hi = max(limits.h_safe + 20, prctile(cl, 99));   % keep outliers from squashing the axis
+        x_hi = max(limits.h_safe + 20, max(cl) + 5);   % extend to the last datum, as in v6
         histogram(cl, 'BinWidth', 5, 'FaceColor', [0.42 0.56 0.74], 'EdgeColor', 'w');
         hlc = xline(limits.h_safe, '--', 'Color', [0.85 0.10 0.10], 'LineWidth', 3.5);
         xlim([0 x_hi]);
@@ -183,7 +190,7 @@ function mc_figures(src, out_dir, only)
         title('\textbf{(d) Curvature Constraint}', 'FontSize', F2.title, 'Interpreter', 'latex');
         local_pub_ax(gca, F2.tick);
 
-        local_pub_save(f, fullfile(out_dir, 'monte_carlo_kinodynamic_limits_histog_v6.png'), 14, 10);
+        local_pub_save(f, fullfile(out_dir, 'monte_carlo_kinodynamic_limits_histog_v7.png'), 14, 10);
     end
 
     % ====== SUPPLEMENTARY: initial-condition coverage map (not in the paper) ======

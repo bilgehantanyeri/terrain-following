@@ -185,7 +185,7 @@ function [FinalPath, Profile, CP] = decoupled_optimizer(terrain_x, terrain_y, li
     %  the part of that trough below the ceiling, and the terrain clearance margin
     %  can carve into it further. There is no closed form, because the knot vector
     %  itself depends on d.
-    %  Direction: dy_hata = offset of P4 from the gamma0 line (>0 pull, <0 push);
+    %  Direction: dy_err = offset of P4 from the gamma0 line (>0 pull, <0 push);
     %  it does not depend on d.
     %  Regime: if the directions agree take the large end of the set (sup F),
     %  otherwise the small end (inf F).
@@ -194,11 +194,11 @@ function [FinalPath, Profile, CP] = decoupled_optimizer(terrain_x, terrain_y, li
     gamma0 = initial_state.gamma_rad;
     x1 = p1(1);  h0 = p1(2);
     x4 = cp_x(4);  y4_raw = cp_y(4);            % raw P4 (before any softening raise)
-    toplam_mesafe = x4 - x1;
+    span_total = x4 - x1;
 
     % --- (a) Direction: vertical offset of P4 from the gamma0 line ---
-    y_teorik = h0 + toplam_mesafe * tan(gamma0);
-    dy_hata  = y4_raw - y_teorik;               % >0: P4 above the line (pull) | <0: below (push)
+    y_theoretical = h0 + span_total * tan(gamma0);
+    dy_err  = y4_raw - y_theoretical;           % >0: P4 above the line (pull) | <0: below (push)
 
     % --- (b) Direction-dependent curvature ceiling (speed-margined, n_work + CL_max) ---
     %  Speed margin: the ceiling is evaluated not at the single point v0 but at the
@@ -208,7 +208,7 @@ function [FinalPath, Profile, CP] = decoupled_optimizer(terrain_x, terrain_y, li
     %  tighten at high speed (v0*1.05) instead.
     T_atm = 288.15 - 0.0065*h0;
     rho_h = 1.225 * (1 - 0.0065*h0/288.15)^5.2558797 * (288.15 / T_atm);
-    k_allow = local_k_allow_margined(initial_state.v0, dy_hata, gamma0, rho_h, params, limits, g);
+    k_allow = local_k_allow_margined(initial_state.v0, dy_err, gamma0, rho_h, params, limits, g);
 
     % --- (c)+(d) Exact feasible set ---
     %  kpull(d), kpush(d) and clr(d) are purely geometric and speed independent, so
@@ -243,7 +243,7 @@ function [FinalPath, Profile, CP] = decoupled_optimizer(terrain_x, terrain_y, li
         need = cp_y(4:end) + limits.h_safe - h0 - (cp_x(4:end) - x1)*tgm;
         d_climb = min(-need / (2*(tgm - tg0)));   % need<0 -> positive upper bound
     end
-    uyumlu = sign(gamma0)*sign(dy_hata) >= 0;
+    consistent = sign(gamma0)*sign(dy_err) >= 0;
 
     % Flag-guarded option: instead of the fixed "v0 +/- 5%" band, evaluate the
     % ceiling with the speed band that is actually reachable by the time the peak
@@ -256,9 +256,9 @@ function [FinalPath, Profile, CP] = decoupled_optimizer(terrain_x, terrain_y, li
     % returns empty and every query falls back to the fixed band.
     R_reach = local_reach_ctx(initial_state.v0, h0, x1, gamma0, rho_h, params, limits, g);
 
-    Q0 = launch_d_query(E_dex, kap_v0, kan_v0, d_climb, uyumlu, true, R_reach);
+    Q0 = launch_d_query(E_dex, kap_v0, kan_v0, d_climb, consistent, true, R_reach);
     if ~Q0.feasible && isfinite(d_climb)
-        Q0w = launch_d_query(E_dex, kap_v0, kan_v0, Inf, uyumlu, true, R_reach);
+        Q0w = launch_d_query(E_dex, kap_v0, kan_v0, Inf, consistent, true, R_reach);
         if Q0w.feasible
             Q0 = Q0w;
             fprintf('[LAUNCH-DEXACT] the envelope cap (d_climb=%.0f) conflicts with the feasible set; curvature takes priority, d=%.0f (the envelope pre-test will decide).\n', ...
@@ -270,7 +270,7 @@ function [FinalPath, Profile, CP] = decoupled_optimizer(terrain_x, terrain_y, li
     %% is not enough to reach corner speed.
     v_cp = vc_pull;
     slow_gap = false;
-    if dy_hata >= 0 && initial_state.v0 < 0.99*v_cp
+    if dy_err >= 0 && initial_state.v0 < 0.99*v_cp
         vmid = 0.5*(initial_state.v0 + v_cp);
         Tb0  = thrust_lookup(params, vmid/sqrt(1.4*287*(288.15-0.0065*h0)), min(h0,21336));   % cached lookup (identical to interp2)
         Di0  = (params.m*g*cos(gamma0))^2 /(0.5*rho_h*vmid^2*params.s_ref*local_CLa(vmid/sqrt(1.4*287*(288.15-0.0065*h0))));
@@ -278,7 +278,7 @@ function [FinalPath, Profile, CP] = decoupled_optimizer(terrain_x, terrain_y, li
         aq   = rho_h*params.s_ref*local_CD0(vmid/sqrt(1.4*287*(288.15-0.0065*h0)))/(2*params.m);
         if K0/aq > v_cp^2
             s_acc = (1/(2*aq))*log((K0/aq - initial_state.v0^2)/(K0/aq - v_cp^2));
-            slow_gap = s_acc > 0.9*toplam_mesafe;
+            slow_gap = s_acc > 0.9*span_total;
         else
             slow_gap = true;   %% corner speed is unreachable at this flight path angle
         end
@@ -298,7 +298,7 @@ function [FinalPath, Profile, CP] = decoupled_optimizer(terrain_x, terrain_y, li
     % and only then INFEASIBLE.
     gate_fallback = false;
     if ~Q0.feasible || (slow_gap && ratio_floor > 1)
-        if dy_hata >= 0, v_probe = vc_pull; else, v_probe = vc_push; end
+        if dy_err >= 0, v_probe = vc_pull; else, v_probe = vc_push; end
         if ~local_launch_feasible_dex(v_probe, E_dex, gamma0, rho_h, params, limits, g)
             gate_fallback = true;
             fprintf(['[LAUNCH-GATE] no d carries at corner speed (best ratio %.2f); ' ...
@@ -323,14 +323,14 @@ function [FinalPath, Profile, CP] = decoupled_optimizer(terrain_x, terrain_y, li
             if depth >= 3
                 if dbg, local_warn_fig('INFEASIBLE_ENTRY_SPEED (braking depth)', ...
                     'exit curvature still not carriable despite the three-stage braking pre-segment', D, ...
-                    struct('depth',depth,'min_oran',Q0.min_ratio,'k_allow',k_allow,'esik',k_allow/1.05, ...
+                    struct('depth',depth,'min_ratio',Q0.min_ratio,'k_allow',k_allow,'threshold',k_allow/1.05, ...
                            'slow_gap',slow_gap,'v_cp',v_cp,'v0',initial_state.v0,'d_hi',E_dex.d_hi)); end
                 warning('INFEASIBLE_ENTRY_SPEED: the exit curvature cannot be carried even with a three-stage braking pre-segment.');
                 FinalPath = []; Profile = []; CP = []; return;
             end
             %% Floor = local corner speed: k_allow(v) peaks there, so going below it
             %% lowers the ceiling again.
-            if dy_hata >= 0
+            if dy_err >= 0
                 v_lo = sqrt(2*params.m*g*limits.n_work_max /(rho_h*params.s_ref*limits.CL_max_pos));
             else
                 v_lo = sqrt(2*params.m*g*abs(limits.n_work_min)/(rho_h*params.s_ref*abs(limits.CL_max_neg)));
@@ -349,23 +349,23 @@ function [FinalPath, Profile, CP] = decoupled_optimizer(terrain_x, terrain_y, li
                 if isempty(E_dex.d) || clr_max < 0
                     if dbg, local_warn_fig('INFEASIBLE_GEOMETRY (corridor)', ...
                         'no tube spacing clears the terrain by h_safe -> the obstacle is the terrain, not the entry speed', D, ...
-                        struct('clr_max',clr_max,'min_oran',Q0.min_ratio,'d_hi',E_dex.d_hi, ...
-                               'dy_hata',dy_hata,'v0',initial_state.v0)); end
+                        struct('clr_max',clr_max,'min_ratio',Q0.min_ratio,'d_hi',E_dex.d_hi, ...
+                               'dy_err',dy_err,'v0',initial_state.v0)); end
                     warning('INFEASIBLE_GEOMETRY: no tube spacing in the launch corridor can clear the terrain (best clearance %.1f m); the obstacle is the terrain, not the entry speed.', clr_max);
                     FinalPath = []; Profile = []; CP = []; return;
                 end
                 if dbg, local_warn_fig('INFEASIBLE_ENTRY_SPEED (corner)', ...
                     'launch exit not carriable even at corner speed -> the transition is unflyable for any planner', D, ...
                     struct('v_corner',v_lo,'v0',initial_state.v0,'accel_mode',accel_mode, ...
-                           'min_oran',Q0.min_ratio,'k_allow',k_allow,'esik',k_allow/1.05, ...
-                           'd_hi',E_dex.d_hi,'dy_hata',dy_hata,'slow_gap',slow_gap)); end
+                           'min_ratio',Q0.min_ratio,'k_allow',k_allow,'threshold',k_allow/1.05, ...
+                           'd_hi',E_dex.d_hi,'dy_err',dy_err,'slow_gap',slow_gap)); end
                 warning('INFEASIBLE_ENTRY_SPEED: the launch exit cannot be carried even at corner speed; the transition is unflyable for any planner.');
                 FinalPath = []; Profile = []; CP = []; return;
             end
             % ---- Target speed v_t: feasibility is measured on the NEW geometry ----
             %  The pre-segment shifts the start point to (x0p, h0p). With gamma0 > 0
             %  the aircraft climbs while braking (h0p = h0 + s*sin g0); the higher it
-            %  ends up, the harder it becomes to descend to P4 (dy_hata more
+            %  ends up, the harder it becomes to descend to P4 (dy_err more
             %  negative), and the peak set changes as well. Selecting v_t on the OLD
             %  geometry is therefore misleading: it looks like little braking is
             %  enough, the new geometry disagrees, and each stage shaves off only a
@@ -521,7 +521,7 @@ function [FinalPath, Profile, CP] = decoupled_optimizer(terrain_x, terrain_y, li
                 if dbg, local_warn_fig('INFEASIBLE_ENTRY_SPEED (pre-segment does not fit)', ...
                     'no nose-up angle fits the corridor or the envelope', D, ...
                     struct('mode',ternary_mode(accel_mode),'v0',initial_state.v0,'v_t',v_t, ...
-                           'v_floor',v_floor,'k_f_base',k_f_base,'aday_sayisi',numel(g_cands), ...
+                           'v_floor',v_floor,'k_f_base',k_f_base,'n_candidates',numel(g_cands), ...
                            'gamma_max_deg',rad2deg(limits.gamma_max))); end
                 warning('INFEASIBLE_ENTRY_SPEED (%s): the pre-segment does not fit the corridor/envelope even with the nose raised all the way to gamma_max (v0=%.0f -> v_t=%.0f).', ...
                         ternary_mode(accel_mode), initial_state.v0, v_t);
@@ -670,15 +670,15 @@ function [FinalPath, Profile, CP] = decoupled_optimizer(terrain_x, terrain_y, li
     cp_x(3) = x1 + 2*d_optimal;   cp_y(3) = h0 + 2*d_optimal * tan(gamma0);
 
     % --- diagnostic output ---
-    if uyumlu, dbg_rejim = 'CONSISTENT(supF)'; else, dbg_rejim = 'CONFLICTING(infF)'; end
+    if consistent, dbg_regime = 'CONSISTENT(supF)'; else, dbg_regime = 'CONFLICTING(infF)'; end
     if dbg
         dclimb = NaN; if isfinite(d_climb), dclimb = d_climb; end
         D.cp_x = cp_x;  D.cp_y = cp_y;
         % The stage 5 panel draws the actual selection: the cached
         % kpull(d)/kpush(d)/clr(d) curves, both ceilings and the feasible region.
         D.d = struct('d_min',d_min,'d_max',d_max,'d_optimal',d_optimal,'d_climb',dclimb, ...
-                     'gamma0',gamma0,'x1',x1,'h0',h0,'dy_hata',dy_hata,'k_allow',k_allow, ...
-                     'toplam_mesafe',toplam_mesafe,'rejim',dbg_rejim, ...
+                     'gamma0',gamma0,'x1',x1,'h0',h0,'dy_err',dy_err,'k_allow',k_allow, ...
+                     'span_total',span_total,'regime',dbg_regime, ...
                      'k',k,'base_cx',base_cx,'base_cy',base_cy, ...
                      'E',E_dex,'kap',kap_v0,'kan',kan_v0,'marg',E_dex.marg, ...
                      'h_safe',limits.h_safe);
@@ -726,7 +726,7 @@ function [FinalPath, Profile, CP] = decoupled_optimizer(terrain_x, terrain_y, li
             local_warn_fig('INFEASIBLE_CLIMB_ENVELOPE (launch tube)', ...
                 'the P1-P3 segment does not clear the terrain; the repair loop CANNOT reach this region (CP1-3 frozen)', D, ...
                 struct('d_optimal',d_optimal,'d_min',d_min,'d_max',d_max, ...
-                       'gamma0_deg',rad2deg(gamma0),'P3_x',cp_x(3),'en_kotu_acik_m',wd, ...
+                       'gamma0_deg',rad2deg(gamma0),'P3_x',cp_x(3),'worst_gap_m',wd, ...
                        'x_worst',txw(iw),'y_worst',tl(iw)));
         end
         warning('INFEASIBLE_CLIMB_ENVELOPE: the launch tube (d=%.0f) cannot maintain terrain clearance.', d_optimal);
@@ -757,7 +757,7 @@ function [FinalPath, Profile, CP] = decoupled_optimizer(terrain_x, terrain_y, li
             [wd, iw] = max(deficit);
             local_warn_fig('INFEASIBLE_CLIMB_ENVELOPE (P3 envelope)', ...
                 'terrain not clearable even climbing from P3 at gamma_max; the d ladder is exhausted too', D, ...
-                struct('d_optimal',d_optimal,'d_min',d_min,'d_max',d_max,'en_kotu_acik_m',wd, ...
+                struct('d_optimal',d_optimal,'d_min',d_min,'d_max',d_max,'worst_gap_m',wd, ...
                        'P3_x',cp_x(3),'P3_y',cp_y(3),'gamma_max_deg',rad2deg(limits.gamma_max), ...
                        'h_ceiling',limits.h_ceiling,'x_worst',Sx(iw),'y_worst',climb_env(iw)));
         end
@@ -1000,7 +1000,7 @@ function [FinalPath, Profile, CP] = decoupled_optimizer(terrain_x, terrain_y, li
                 local_warn_fig('INFEASIBLE_KINEMATIC', ...
                     'a control point crossed the tactical/kinematic ceiling', D, ...
                     struct('iter',iter,'h_tactical',h_tactical,'max_cp_y',max(cp_y(4:end)), ...
-                           'tavani_asan_CP',iw,'d_optimal',d_optimal, ...
+                           'CP_over_ceiling',iw,'d_optimal',d_optimal, ...
                            'x_worst',cp_x(iw),'y_worst',cp_y(iw)), trc);
             end
             warning('INFEASIBLE_KINEMATIC: A control point exceeded the tactical/kinematic ceiling (%.0f m); the trajectory cannot be generated within gamma_max.', h_tactical);
@@ -1052,14 +1052,14 @@ function [FinalPath, Profile, CP] = decoupled_optimizer(terrain_x, terrain_y, li
             % Measured only over the tube region [P1, P3] that d controls. The exit
             % curvature between P3 and P4 is governed by the repair loop rather than
             % by d, so including it would burn alternations on violations that d
-            % cannot fix. The sign is matched to the current dy_hata direction
+            % cannot fix. The sign is matched to the current dy_err direction
             % (pull/push is one-sided).
-            dy_hata = cp_y(4) - (h0 + toplam_mesafe*tan(gamma0));
-            k_allow = local_k_allow_margined(initial_state.v0, dy_hata, gamma0, rho_h, params, limits, g);
+            dy_err = cp_y(4) - (h0 + span_total*tan(gamma0));
+            k_allow = local_k_allow_margined(initial_state.v0, dy_err, gamma0, rho_h, params, limits, g);
             if isempty(R_reach)
                 % fixed-band test: tube region [P1,P3] only, one-sided, constant v0 band
                 seg_launch = Sx <= cp_x(3);
-                if dy_hata >= 0
+                if dy_err >= 0
                     k_launch = max([kappa(seg_launch), 0]);
                 else
                     k_launch = max([-kappa(seg_launch), 0]);
@@ -1127,7 +1127,7 @@ function [FinalPath, Profile, CP] = decoupled_optimizer(terrain_x, terrain_y, li
                 E_D  = launch_d_exact(cp_x, cp_y, x1, h0, gamma0, terrain_x, terrain_y, ...
                                       limits.h_safe, kapD, kanD, ...
                                       struct('win',winD, 'marg',1.10, 'n0',17, 'g_iter',8));
-                QD = launch_d_query(E_D, kapD, kanD, Inf, sign(gamma0)*sign(dy_hata) >= 0, true, R_reach);
+                QD = launch_d_query(E_D, kapD, kanD, Inf, sign(gamma0)*sign(dy_err) >= 0, true, R_reach);
                 if ~QD.feasible
                     ir = local_next_retry(initial_state, d_retry_cands, d_optimal, n_peaks_avail, n_drop);
                     if ~isempty(ir)
@@ -1135,7 +1135,7 @@ function [FinalPath, Profile, CP] = decoupled_optimizer(terrain_x, terrain_y, li
                     end
                     if dbg, local_warn_fig('INFEASIBLE_TRAJECTORY (no d carries it)', ...
                         'on the repaired polygon NO d carries the launch curvature (exact sweep)', D, ...
-                        struct('iter',iter,'min_oran',QD.min_ratio,'d_hi',E_D.d_hi, ...
+                        struct('iter',iter,'min_ratio',QD.min_ratio,'d_hi',E_D.d_hi, ...
                                'k_allow_v0',k_allow,'k_launch',k_launch,'v0',initial_state.v0)); end
                     warning('INFEASIBLE_TRAJECTORY: (post-repair) the exact sweep found no d that carries the launch-tube curvature (best ratio %.2f).', ...
                         QD.min_ratio);
@@ -1152,7 +1152,7 @@ function [FinalPath, Profile, CP] = decoupled_optimizer(terrain_x, terrain_y, li
                     end
                     if dbg, local_warn_fig('INFEASIBLE_TRAJECTORY (zero progress)', ...
                         'the re-selected d equals the previous one -> alternating cannot progress', D, ...
-                        struct('iter',iter,'d_new',d_new,'d_eski',d_optimal,'kabul_esigi',kapD/1.10, ...
+                        struct('iter',iter,'d_new',d_new,'d_old',d_optimal,'accept_threshold',kapD/1.10, ...
                                'k_allow_v0',k_allow,'k_launch',k_launch)); end
                     warning('INFEASIBLE_TRAJECTORY: (post-repair) launch re-selection makes no progress (d=%.0f m unchanged, kappa=%.3e > ceiling %.3e).', ...
                         d_new, k_launch, k_allow);
@@ -1179,7 +1179,7 @@ function [FinalPath, Profile, CP] = decoupled_optimizer(terrain_x, terrain_y, li
                     if dbg, local_warn_fig('INFEASIBLE_CLIMB_ENVELOPE (new tube pre-check)', ...
                         'with the re-selected d the tube fails the terrain / envelope / chord pre-check', D, ...
                         struct('iter',iter,'d_new',d_new,'ok_tube',ok_tube,'ok_env',ok_env, ...
-                               'ok_chord',ok_chord,'P3yeni_x',x3n,'P3yeni_y',y3n)); end
+                               'ok_chord',ok_chord,'P3new_x',x3n,'P3new_y',y3n)); end
                     warning('INFEASIBLE_CLIMB_ENVELOPE: (post-repair) the new launch tube (d=%.0f) fails the terrain/envelope/slope pre-check (tube=%d envelope=%d chord=%d).', ...
                         d_new, ok_tube, ok_env, ok_chord);
                     FinalPath = []; Profile = []; CP = [];
@@ -1286,7 +1286,7 @@ function [FinalPath, Profile, CP] = decoupled_optimizer(terrain_x, terrain_y, li
             [~, iw] = max(abs(gamma_chk2 .* seg));
             local_warn_fig('INFEASIBLE_GEOMETRY (P3-P4 slope)', ...
                 'the spline slope between P3 and P4 exceeds gamma_max; not correctable because the launch tube is fixed', D, ...
-                struct('max_egim_deg',rad2deg(max_slope_p3p4),'gamma_max_deg',rad2deg(limits.gamma_max), ...
+                struct('max_slope_deg',rad2deg(max_slope_p3p4),'gamma_max_deg',rad2deg(limits.gamma_max), ...
                        'P3_x',cp_x(3),'P4_x',cp_x(4),'P3_y',cp_y(3),'P4_y',cp_y(4), ...
                        'd_optimal',d_optimal,'x_worst',Sx(iw),'y_worst',Sy_chk2(iw)));
         end
@@ -1547,7 +1547,7 @@ function R = local_kappa_ramp(gamma0, gc, k_peak, x1, h0)
 end
 
 % ---------------------------------------------------------------------
-function ka = local_k_allow_margined(v0, dy_hata, gamma0, rho_h, params, limits, g)
+function ka = local_k_allow_margined(v0, dy_err, gamma0, rho_h, params, limits, g)
 % Launch curvature ceiling: bounded by both n_work and CL_max, with a speed margin.
 %  Pull: the CL (stall) ceiling is evaluated at v_lo = v0/1.05, so a manoeuvre at
 %        that ceiling has V_min of exactly v0/1.05 (target: V_min <= v0/1.05, a 5%
@@ -1565,7 +1565,7 @@ function ka = local_k_allow_margined(v0, dy_hata, gamma0, rho_h, params, limits,
 %    demanded that the aircraft cannot produce at that speed. (Measured:
 %    v0 = 140 -> n_z = 2.58; v0 = 160 -> 3.37; v0 >= 200 -> 4.00 = n_work_max.)
     v_lo = v0/1.05;  v_hi = v0*1.05;
-    if dy_hata >= 0
+    if dy_err >= 0
         k_nw = g*(limits.n_work_max - cos(gamma0)) / v_hi^2;
         k_cl = 0.5*rho_h*params.s_ref*limits.CL_max_pos/params.m - g*cos(gamma0)/v_lo^2;
         ka   = max(1e-9, min(k_nw, k_cl));
@@ -1695,7 +1695,7 @@ function local_warn_fig_body(tag, msg, D, E, trc)
             if any(vp & ~lw), plot(ax, D.Sx(vp&~lw), D.kappa(vp&~lw), '.', 'Color',[.75 0 0], 'MarkerSize',11, 'DisplayName','pull violation (repair loop fixes)'); end
             if any(vp &  lw), plot(ax, D.Sx(vp&lw),  D.kappa(vp&lw),  's', 'Color',[.6 .1 .6], 'MarkerSize',7, 'LineWidth',1.4, 'DisplayName','pull violation in LAUNCH (repair loop CANNOT reach)'); end
             vq = D.kappa < D.k_allow_push;
-            if any(vq), plot(ax, D.Sx(vq), D.kappa(vq), '.', 'Color',[.85 .33 .10], 'MarkerSize',11, 'DisplayName','push ihlali'); end
+            if any(vq), plot(ax, D.Sx(vq), D.kappa(vq), '.', 'Color',[.85 .33 .10], 'MarkerSize',11, 'DisplayName','push violation'); end
         end
         if isfield(D,'cp_x')
             plot(ax, [D.cp_x(3) D.cp_x(3)], get(ax,'YLim'), ':', 'Color',[.3 .3 .3], 'LineWidth',1.4, 'DisplayName','P3');
@@ -1773,7 +1773,7 @@ function local_stage_fig_body(tag, D, E)
     switch tag
         case '1-launch-tube'
             xt = linspace(E.p1(1), E.p3(1)*1.15 + 1, 40);
-            plot(ax, xt, E.p1(2) + (xt-E.p1(1))*tan(E.gamma0), '--', 'Color',[0 .447 .741], 'DisplayName','\gamma_0 dogrusu');
+            plot(ax, xt, E.p1(2) + (xt-E.p1(1))*tan(E.gamma0), '--', 'Color',[0 .447 .741], 'DisplayName','\gamma_0 line');
             plot(ax, [E.p1(1) E.p2(1) E.p3(1)], [E.p1(2) E.p2(2) E.p3(2)], '-o', ...
                  'Color',[0 .447 .741], 'LineWidth',2.5, 'MarkerFaceColor',[0 .447 .741], 'DisplayName','P1-P2-P3');
             text(ax, E.p1(1), E.p1(2), '  P1'); text(ax, E.p3(1), E.p3(2), '  P3');
@@ -1798,7 +1798,7 @@ function local_stage_fig_body(tag, D, E)
 
         case '4-slope-filter'
             plot(ax, D.cp_x, E.cp_y_raw, 'o:', 'Color',[.6 .6 .6], 'MarkerFaceColor','w', 'DisplayName','CP (BEFORE filter)');
-            plot(ax, D.cp_x, E.cp_y_sf,  'o-', 'Color',[.75 0 0], 'MarkerFaceColor','w', 'DisplayName','CP (filtre SONRASI)');
+            plot(ax, D.cp_x, E.cp_y_sf,  'o-', 'Color',[.75 0 0], 'MarkerFaceColor','w', 'DisplayName','CP (AFTER filter)');
             plot(ax, E.Sx, E.Sy, '-', 'Color',[0 .447 .741], 'LineWidth',2, 'DisplayName','initial B-spline');
             for i = 1:numel(D.cp_x)
                 if abs(E.cp_y_sf(i)-E.cp_y_raw(i)) > 1e-6
@@ -1849,7 +1849,7 @@ function local_stage_fig_body(tag, D, E)
             set(ax, 'YLim', yl);
             xlabel(ax,'d [m]'); ylabel(ax,'entry window curvature [1/m],  x \leq x_4');
             title(ax, sprintf('STAGE 5: EXACT d selection -- %s | \\Deltay=%.0f m | feasible d: %d/%d samples', ...
-                E.rejim, E.dy_hata, nnz(okd), numel(C.d)));
+                E.regime, E.dy_err, nnz(okd), numel(C.d)));
             try, local_leg(ax, 'best', 7); catch, end
             drawnow; return;   % return early so the shared tail does not overwrite xlabel
 
@@ -1861,7 +1861,7 @@ function local_stage_fig_body(tag, D, E)
                 plot(ax, E.arc_x, E.arc_y, '-', 'Color',[.85 0 .55], 'LineWidth',2.4, ...
                     'DisplayName','curvature ramp (\gamma_0 -> g_c)');
             end
-            plot(ax, [E.x_ae E.x0p], [E.y_ae E.h0p], '-', 'Color',[.85 0 .55], 'LineWidth',2.4, 'DisplayName','on-segment dogrusu');
+            plot(ax, [E.x_ae E.x0p], [E.y_ae E.h0p], '-', 'Color',[.85 0 .55], 'LineWidth',2.4, 'DisplayName','pre-segment line');
             plot(ax, E.x1, E.h0, 'ko', 'MarkerFaceColor','k', 'DisplayName','original start');
             plot(ax, E.x0p, E.h0p, 'o', 'Color',[.18 .55 .18], 'MarkerFaceColor',[.18 .55 .18], 'MarkerSize',8, 'DisplayName','new start');
             if E.accel, ms_ = 'ACCEL: low entry speed raised at full thrust';

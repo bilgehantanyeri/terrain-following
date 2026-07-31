@@ -37,7 +37,7 @@ cfg.seed0         = 42;      % base rng seed
 cfg.max_ic_try    = 400;     % IC/terrain resampling attempts per terrain type
 cfg.max_store_fail= 60;      % max failed runs kept with full data
 cfg.max_store_inf = 24;      % max infeasible runs kept for verification
-cfg.use_energy_prescreen = false; % E3 energy prescreen (off in the noE3 configuration)
+cfg.use_energy_prescreen = true;  % E3 energy prescreen: only energy-feasible entries are sampled
 cfg.headless      = false;   % true -> figures stay hidden (batch runs)
 cfg.save_results  = true;    % write mc_results.mat
 cfg.n_case_study  = 2;       % number of sample failures examined in detail
@@ -520,21 +520,21 @@ local_dual_hist(7, [results.ovs_ratio], mS, mF, 1.02, ...
 sgtitle('Limit metrics: success (blue) vs fail (red)', 'Interpreter', 'none');
 
 % --- F4: operational statistics ---
-figure('Name', 'F4 Operasyonel Istatistik', 'Color', 'w', 'Position', [120 80 1150 520]);
+figure('Name', 'F4 Operational Statistics', 'Color', 'w', 'Position', [120 80 1150 520]);
 subplot(2, 2, 1);
 ts = [results.t_solve]; ts = ts(mS | mF | mI) * 1000;
 if ~isempty(ts)
     histogram(ts, 50, 'FaceColor', [0.3 0.5 0.7]); grid on; box on;
     xline(mean(ts), 'r--', 'LineWidth', 1.5);
     xline(prctile(ts, 99), 'k:', 'LineWidth', 1.5);
-    title(sprintf('Cozum suresi (ort %.0f ms, p99 %.0f ms)', mean(ts), prctile(ts, 99)), ...
+    title(sprintf('Solve time (mean %.0f ms, p99 %.0f ms)', mean(ts), prctile(ts, 99)), ...
         'Interpreter', 'none');
-    xlabel('ms'); ylabel('frekans');
+    xlabel('ms'); ylabel('frequency');
 end
 subplot(2, 2, 2);
 bar([nnz(mS | mF) - nBR - nAC, nBR, nAC], 'FaceColor', [0.5 0.6 0.4]); grid on; box on;
 set(gca, 'XTickLabel', {'level entry', 'BRAKE', 'ACCEL'}, 'TickLabelInterpreter', 'none');
-title('On-segment kullanimi', 'Interpreter', 'none'); ylabel('runs');
+title('Prepended-segment usage', 'Interpreter', 'none'); ylabel('runs');
 subplot(2, 2, 3);
 edges_g = -15:5:20; rates_g = nan(1, numel(edges_g)-1); labels_g = cell(1, numel(edges_g)-1);
 g0v = [results.gamma0_deg];
@@ -562,12 +562,12 @@ xlabel('v_0 [m/s]'); ylabel('success %');
 title('Success by entry speed (corner ~160 m/s)', 'Interpreter', 'none');
 
 % --- F5: IC coverage scatter ---
-figure('Name', 'F5 IC Kapsamasi', 'Color', 'w', 'Position', [140 100 1150 500]);
+figure('Name', 'F5 IC Coverage', 'Color', 'w', 'Position', [140 100 1150 500]);
 subplot(1, 2, 1); hold on; grid on; box on;
 hh = gobjects(0); lbl = {};
 if ~isempty(rej_log)
     hh(end+1) = plot(rej_log(:, 3), rej_log(:, 4), 'x', 'Color', [0.75 0.75 0.75], 'MarkerSize', 4);
-    lbl{end+1} = 'on-eleme';
+    lbl{end+1} = 'pre-screened';
 end
 if any(mI), hh(end+1) = plot(g0v(mI), v0v(mI), 'o', 'Color', [0.55 0.55 0.55], 'MarkerSize', 4); lbl{end+1} = 'infeasible'; end
 if any(mS), hh(end+1) = plot(g0v(mS), v0v(mS), 'g.', 'MarkerSize', 7); lbl{end+1} = 'success'; end
@@ -646,9 +646,9 @@ if ~isempty(fail_store)
             plot(c.CP(1, :), c.CP(2, :), 'ro--', 'LineWidth', 0.8, 'MarkerSize', 4);
         end
         plot(px(iv), py(iv), 'rp', 'MarkerFaceColor', 'r', 'MarkerSize', 14);
-        legend({'terrain', 'terrain+h_{safe}', 'yol', 'CP', 'violation'}, 'Location', 'best');
+        legend({'terrain', 'terrain+h_{safe}', 'path', 'CP', 'violation'}, 'Location', 'best');
         ylabel('altitude [m]');
-        title(sprintf('run %d | %s | %s | tip: %s | g0=%+.1f deg, v0=%.0f m/s', ...
+        title(sprintf('run %d | %s | %s | type: %s | g0=%+.1f deg, v0=%.0f m/s', ...
             c.id, c.category, c.msg, c.type_name, ...
             rad2deg(c.init.gamma_rad), c.init.v0), 'Interpreter', 'none', 'FontSize', 10);
 
@@ -669,7 +669,7 @@ if ~isempty(fail_store)
         hw = yline(limits.n_work_max, 'k--'); yline(limits.n_work_min, 'k--');
         hl = yline(limits.n_limit_max, 'r:'); yline(limits.n_limit_min, 'r:');
         plot(px(iv), c.Profile.Nz(iv), 'rp', 'MarkerFaceColor', 'r', 'MarkerSize', 12);
-        ylabel('N_z [g]'); xlabel('menzil [m]');
+        ylabel('N_z [g]'); xlabel('range [m]');
         legend([hnz, hw, hl], {'N_z', 'n_{work}', 'n_{limit}'}, 'Location', 'best');
 
         % --- written diagnosis ---
@@ -982,7 +982,7 @@ end
 
 % ------------------------------------------------------------------------
 function [init_state, verdict] = local_sample_ic(x_terrain, y_terrain, limits, p, cfg)
-% Wide-band IC sampler with a NECESSARY-CONDITION prescreen.
+% Operational-envelope IC sampler with a NECESSARY-CONDITION prescreen.
 % verdict: 'OK' | 'REJ_DIVE' | 'REJ_CLIMB' | 'REJ_ENERGY'
     init_state.x = x_terrain(1);
     init_state.alpha0 = deg2rad(2.86);
@@ -991,23 +991,22 @@ function [init_state, verdict] = local_sample_ic(x_terrain, y_terrain, limits, p
 
     idx_ahead = x_terrain < (x_terrain(1) + 2000);
     ahead_max = max(y_terrain(idx_ahead));
-    u = rand();
-    if u < 0.35
-        band = 80 + 320*rand();        % low entry (demanding)
-    elseif u < 0.80
-        band = 400 + 600*rand();       % mid band
-    else
-        band = 1000 + 1000*rand();     % high entry (stresses the dive)
-    end
-    init_state.y = ahead_max + band;
+    init_state.y = ahead_max + (500 + 700*rand());     % U(500, 1200) m above the 2 km look-ahead max
 
-    init_state.gamma_rad = deg2rad(-15 + 35*rand());   % U(-15, +20) deg
-    init_state.v0 = limits.v_stall*1.05 + (0.98*limits.v_max - 1.05*limits.v_stall)*rand();
+    init_state.gamma_rad = deg2rad(-3 + 11*rand());    % U(-3, +8) deg, operational TF entry band
+    a_sound = sqrt(1.4*287*(288.15 - 0.0065*init_state.y));
+    v0 = (0.48 + 0.40*rand()) * a_sound;
+    init_state.v0 = min(max(v0, 1.3*limits.v_stall), 0.95*limits.v_max);
 
     verdict = 'OK';
-    % E1: can the exit point be reached by diving (exact, most permissive form:
-    %     an instantaneous turn onto gamma_min)
+    % E1: exit condition. (i) the aircraft must be able to descend to the exit
+    %     within the available range; (ii) the terrain must not pierce the
+    %     gamma_min descent cone leading into the exit point.
     if init_state.y > exit_y + total_range*tan(abs(limits.gamma_min))
+        verdict = 'REJ_DIVE'; return;
+    end
+    env_e = exit_y + tan(abs(limits.gamma_min)) * (x_terrain(end) - x_terrain);
+    if any(y_terrain + limits.h_safe > env_e + 1e-6)
         verdict = 'REJ_DIVE'; return;
     end
     % E2: circular pull-up + gamma_max envelope (at corner speed; a true
@@ -1194,7 +1193,7 @@ function [M, V] = local_path_metrics(Path, Profile, init, x_terrain, y_terrain, 
     % can push the ratio marginally below 1.
     M.viol_stall   = M.stall_ratio < 0.98;
     M.viol_gs      = M.nz_max > limits.n_limit_max || M.nz_min < limits.n_limit_min;
-    M.viol_go      = M.nz_max > limits.n_work_max + 0.2 || M.nz_min < limits.n_work_min - 0.2;
+    M.viol_go      = M.nz_max > limits.n_work_max + 0.05 || M.nz_min < limits.n_work_min - 0.05;
     % OVERSPEED THRESHOLD = 1.02 (instantaneous upper bound exceeded by more
     % than 2%). Mirror of the stall test, but the threshold is NOT 1.0: V_max
     % comes from the curvature ceiling and kappa is read from a finite
@@ -1220,7 +1219,7 @@ function local_dual_hist(sp, vals, mS, mF, lim, xlab, limlab)
         histogram(vF, 40, 'FaceColor', [0.85 0.2 0.2], 'FaceAlpha', 0.65, 'EdgeColor', 'none');
     end
     if ~isempty(lim), xline(lim, 'k--', 'LineWidth', 1.6); end
-    xlabel(xlab); ylabel('frekans');
+    xlabel(xlab); ylabel('frequency');
     title(sprintf('%s (limit: %s)', xlab, limlab), 'FontSize', 9);
     set(gca, 'FontSize', 8);
 end

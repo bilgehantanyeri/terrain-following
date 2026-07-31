@@ -62,7 +62,7 @@ function E = launch_d_exact(base_cx, base_cy, x1, h0, g0, terrain_x, terrain_y, 
     E = local_golden(E, 'pull',  0, 0, g_iter);
     E = local_golden(E, 'push',  0, 0, g_iter);
     if ka_ref_pull > 0 && ka_ref_push > 0
-        E = local_golden(E, 'oran', ka_ref_pull, ka_ref_push, g_iter);
+        E = local_golden(E, 'ratio', ka_ref_pull, ka_ref_push, g_iter);
     end
 end
 
@@ -83,24 +83,24 @@ function E = local_add(E, d)
 end
 
 % ---------------------------------------------------------------------
-function v = local_curve(E, hangi, kap, kan)
+function v = local_curve(E, which_curve, kap, kan)
 % Return the refinement target curve, read from the CURRENT cache. E is passed
 % in explicitly rather than captured in a closure, which would freeze a stale
-% copy. hangi selects the curve: 'pull', 'push', or anything else for the
+% copy. which_curve selects the curve: 'pull', 'push', or anything else for the
 % combined curve normalised by the reference ceilings kap and kan.
-    switch hangi
+    switch which_curve
         case 'pull', v = E.kpull;
         case 'push', v = E.kpush;
         otherwise,   v = max(E.kpull/kap, E.kpush/kan);
     end
 end
 
-function E = local_golden(E, hangi, kap, kan, g_iter)
+function E = local_golden(E, which_curve, kap, kan, g_iter)
 % Golden section narrowing between the neighbours of the lowest cached point.
 % Every trial point is ADDED to the cache, because the refinement result is
 % permanent information. Returns the updated cache E.
     phi = 0.5*(sqrt(5) - 1);
-    v = local_curve(E, hangi, kap, kan);
+    v = local_curve(E, which_curve, kap, kan);
     [~, im] = min(v);
     lo = E.d(max(im-1, 1));  hi = E.d(min(im+1, numel(E.d)));
     if hi - lo < 1.0, return; end
@@ -108,8 +108,8 @@ function E = local_golden(E, hangi, kap, kan, g_iter)
     x1g = b - phi*(b - a);  x2g = a + phi*(b - a);
     E = local_add(E, x1g);  E = local_add(E, x2g);
     for it = 1:g_iter
-        f1 = local_at(E, hangi, kap, kan, x1g);
-        f2 = local_at(E, hangi, kap, kan, x2g);
+        f1 = local_at(E, which_curve, kap, kan, x1g);
+        f2 = local_at(E, which_curve, kap, kan, x2g);
         if f1 <= f2
             b = x2g;  x2g = x1g;  x1g = b - phi*(b - a);  E = local_add(E, x1g);
         else
@@ -119,9 +119,9 @@ function E = local_golden(E, hangi, kap, kan, g_iter)
     end
 end
 
-function f = local_at(E, hangi, kap, kan, d)
+function f = local_at(E, which_curve, kap, kan, d)
 % Value of the target curve at the cached sample nearest to d.
-    v = local_curve(E, hangi, kap, kan);
+    v = local_curve(E, which_curve, kap, kan);
     [~, i] = min(abs(E.d - d));
     f = v(i);
 end

@@ -230,7 +230,8 @@ end
 ok = ~isnan(FBGA_time_all) & ~isnan(NLP_time_all);
 avg_fbga_time = mean(FBGA_time_all(ok));  avg_nlp_time = mean(NLP_time_all(ok));
 avg_fbga_cpu  = mean(FBGA_cpu_all(ok));   avg_nlp_cpu  = mean(NLP_cpu_all(ok));
-gap_time = ((avg_nlp_time - avg_fbga_time) / avg_nlp_time) * 100;
+% Sign convention matches scenario2/3: (proposed - NLP)/NLP, negative = proposed better.
+gap_time = ((avg_fbga_time - avg_nlp_time) / avg_nlp_time) * 100;
 
 fprintf('\n=== SCENARIO 1 (n=%d terrains) ===\n', nnz(ok));
 fprintf('NLP  mean flight time : %.4f s | mean CPU: %.4f s\n', avg_nlp_time, avg_nlp_cpu);

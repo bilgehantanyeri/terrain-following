@@ -1,4 +1,4 @@
-function Q = launch_d_query(E, ka_pull, ka_push, cap, uyumlu, refine, R)
+function Q = launch_d_query(E, ka_pull, ka_push, cap, consistent, refine, R)
 % LAUNCH_D_QUERY  Decide d from the cache for a given pair of curvature ceilings.
 %
 %  The geometric curves built by launch_d_exact (kpull/kpush/clr, all
@@ -11,7 +11,7 @@ function Q = launch_d_query(E, ka_pull, ka_push, cap, uyumlu, refine, R)
 %    ka_pull/ka_push : curvature ceilings at this speed (the 1.05 measurement
 %                      margin is applied inside)
 %    cap             : upper cap on d (min(d_hi, d_climb)); Inf for no cap
-%    uyumlu          : true -> the edge being sought is the SUP (large d),
+%    consistent      : true -> the edge being sought is the SUP (large d),
 %                      false -> the INF (small d)
 %    refine          : true -> refine the selected edge to about 0.5 m with
 %                      real measurements (false: cache read only, which is what
@@ -70,14 +70,14 @@ function Q = launch_d_query(E, ka_pull, ka_push, cap, uyumlu, refine, R)
     Q.feasible = true;
     io = find(ok);
     Q.dL = E.d(io(1));  Q.dR = E.d(io(end));
-    if uyumlu, ip = io(end); else, ip = io(1); end
+    if consistent, ip = io(end); else, ip = io(1); end
     Q.d = E.d(ip);
     if ~refine, return; end
 
     % --- refine the regime side edge with real measurements ---
     % a = known feasible, b = known infeasible (or the cap/floor boundary)
     a = E.d(ip);
-    if uyumlu
+    if consistent
         nb = find(~ok & E.d > a & sel, 1, 'first');
         if isempty(nb), b = min(cap, E.d_hi); else, b = E.d(nb); end
     else
@@ -95,7 +95,7 @@ function Q = launch_d_query(E, ka_pull, ka_push, cap, uyumlu, refine, R)
         end
     end
     Q.d = a;                                   % the final a is always a MEASURED feasible point
-    if uyumlu, Q.dR = a; else, Q.dL = a; end
+    if consistent, Q.dR = a; else, Q.dL = a; end
 end
 
 % ---------------------------------------------------------------------

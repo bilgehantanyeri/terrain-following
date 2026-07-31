@@ -253,10 +253,8 @@ for k = 1:num_terrains
     opti.set_initial(Eta_vec, eta_fbga');
     opti.set_initial(Delta_sb_vec, delta_sb_fbga');
 
-    opts = struct;
-    opts.ipopt.print_level = 0; opts.expand = true;
-    opts.ipopt.hessian_approximation = 'limited-memory';
-    opts.ipopt.tol = 1e-4; opts.ipopt.acceptable_tol = 1e-3; opts.ipopt.max_iter = 1000;
+    % IPOPT settings identical to scenario1/3: exact Hessian, default tolerances.
+    opts = struct; opts.ipopt.print_level = 0; opts.expand = true;
     opti.solver('ipopt', opts);
 
     tic;
