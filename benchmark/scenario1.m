@@ -6,8 +6,8 @@
 % one and the same path.
 %
 % Requirements: MATLAB + CasADi (IPOPT included), the code at the repository
-% root (added with addpath) and downRangeVsMaxElev_20.mat in this folder
-% (20 real terrain cross-sections; not shipped with the repository).
+% root (resolved automatically from parent or script folder), and
+% downRangeVsMaxElev_20.mat (20 real terrain cross-sections).
 %
 % Conventions that apply to all three scenario scripts:
 %  - params.thrust.T_N_grid is handed over TRANSPOSED, because thrust_lookup
@@ -19,7 +19,7 @@
 %    lower bound is max(n_work_min, the negative lift the current speed can
 %    produce). The fixed g box alone is not enough; there is no separate
 %    fixed alpha box, since the dynamic lift bound already covers it.
-%  - The atmosphere uses exactly the same ISA troposphere formulas as fbga5,
+%  - The atmosphere uses exactly the same ISA troposphere formulas as fbga,
 %    and the path/curvature are read straight from FinalPath.x/y through
 %    calc_derivatives.
 
@@ -29,8 +29,25 @@ set(groot, 'defaultTextInterpreter', 'latex');
 set(groot, 'defaultAxesTickLabelInterpreter', 'latex');
 set(groot, 'defaultLegendInterpreter', 'latex');
 
-addpath('..'); addpath(fullfile('..', 'utils'));
 global TF_REACH; TF_REACH = 1;    % node spacing chosen with the reachable-speed band
+
+% --- USER CONFIGURATION (plot target, batch toggle, stall curve mode) ---
+PLOT_TERRAIN       = 8;          % Representative terrain depicted in Fig. 8(a)-(c)
+RUN_ALL_TERRAINS   = true;       % true: all 20 terrains (Table 2); false: PLOT_TERRAIN only
+USE_1G_STALL_FLOOR = true;       % true: 1-g stall floor v_stall(y); false: curvature-coupled v_min(x)
+OUT_PNG            = 'scenario1_v2_1.png';
+
+% --- ROBUST PATH RESOLUTION ---
+script_dir = fileparts(mfilename('fullpath'));
+if isempty(script_dir), script_dir = pwd; end
+if exist(fullfile(script_dir, 'decoupled_optimizer.m'), 'file')
+    addpath(script_dir);
+    if exist(fullfile(script_dir, 'utils'), 'dir'), addpath(fullfile(script_dir, 'utils')); end
+else
+    parent_dir = fileparts(script_dir);
+    if exist(parent_dir, 'dir'), addpath(parent_dir); end
+    if exist(fullfile(parent_dir, 'utils'), 'dir'), addpath(fullfile(parent_dir, 'utils')); end
+end
 
 %% 1. PHYSICAL PARAMETERS AND LIMITS (identical to the repository convention)
 params.g0 = 9.81; params.m = 16329.32532; params.s_ref = 46.50;
@@ -96,14 +113,44 @@ x_span = [0, 10000];
 x_grid = linspace(x_span(1), x_span(2), N);
 dx = x_grid(2) - x_grid(1);
 
-S = load('downRangeVsMaxElev_20.mat', 'rangeCenters', 'maxElev');
+mat_candidates = { ...
+    fullfile(script_dir, 'downRangeVsMaxElev_20.mat'), ...
+    fullfile(fileparts(script_dir), 'downRangeVsMaxElev_20.mat'), ...
+    which('downRangeVsMaxElev_20.mat') ...
+};
+mat_file = '';
+for ii = 1:numel(mat_candidates)
+    if ~isempty(mat_candidates{ii}) && exist(mat_candidates{ii}, 'file')
+        mat_file = mat_candidates{ii};
+        break;
+    end
+end
+if isempty(mat_file)
+    error('scenario1:MissingTerrainData', ...
+        'downRangeVsMaxElev_20.mat not found in script dir, parent dir, or MATLAB path.');
+end
+S = load(mat_file, 'rangeCenters', 'maxElev');
 num_terrains = size(S.maxElev, 2);
+
+if PLOT_TERRAIN < 1 || PLOT_TERRAIN > num_terrains
+    error('scenario1:InvalidPlotTerrain', 'PLOT_TERRAIN=%d out of range [1, %d].', PLOT_TERRAIN, num_terrains);
+end
+if RUN_ALL_TERRAINS
+    terrain_list = 1:num_terrains;
+else
+    terrain_list = PLOT_TERRAIN;
+end
 
 FBGA_time_all = nan(num_terrains, 1);  NLP_time_all = nan(num_terrains, 1);
 FBGA_cpu_all  = nan(num_terrains, 1);  NLP_cpu_all  = nan(num_terrains, 1);
+NLP_conv_all  = false(num_terrains, 1);
+NLP_iter_all  = nan(num_terrains, 1);
 
-%% 4. BATCH RUN OVER THE 20 TERRAINS
-for k = 1:num_terrains
+P_target = [];
+P_last   = [];
+
+%% 4. BATCH RUN OVER THE TERRAINS
+for k = terrain_list
     fprintf('\n>>> Scenario 1, terrain %d / %d <<<\n', k, num_terrains);
     y_data = interp1(S.rangeCenters(:, k), S.maxElev(:, k), x_grid, 'linear', 'extrap');
 
@@ -127,7 +174,7 @@ for k = 1:num_terrains
     path_y        = interp1(FinalPath.x, FinalPath.y, x_grid, 'linear', 'extrap');
     path_gamma    = interp1(FinalPath.x, gamma_sp,    x_grid, 'linear', 'extrap');
     path_kappa    = interp1(FinalPath.x, kappa_sp,    x_grid, 'linear', 'extrap');
-    v_fbga        = interp1(FinalPath.x, Prof.V_final,         x_grid, 'linear', 'extrap');
+    v_fbga        = interp1(FinalPath.x, Prof.V_final,          x_grid, 'linear', 'extrap');
     eta_fbga      = interp1(FinalPath.x, Prof.throttle_setting, x_grid, 'linear', 'extrap');
     delta_sb_fbga = interp1(FinalPath.x, Prof.speed_brake,      x_grid, 'linear', 'extrap');
     alpha_fbga    = interp1(FinalPath.x, Prof.angle_of_attack,  x_grid, 'linear', 'extrap');
@@ -213,9 +260,21 @@ for k = 1:num_terrains
     tic;
     try
         sol = opti.solve();
+        NLP_conv_all(k) = true;
+        try
+            st = sol.stats();
+            if isfield(st, 'iter_count'), NLP_iter_all(k) = st.iter_count; end
+        catch
+        end
     catch
         warning('Terrain %d: IPOPT did not converge; using the last iterate values.', k);
+        NLP_conv_all(k) = false;
         sol = opti.debug;
+        try
+            st = opti.stats();
+            if isfield(st, 'iter_count'), NLP_iter_all(k) = st.iter_count; end
+        catch
+        end
     end
     NLP_cpu_all(k) = toc;
     NLP_time_all(k) = sol.value(J);
@@ -224,6 +283,24 @@ for k = 1:num_terrains
     delta_sb_opt = sol.value(Delta_sb_vec);
     alpha_opt = sol.value(Alpha_calc_vec);
     nz_opt = sol.value(nz_vec);
+
+    gap_k = ((FBGA_time_all(k) - NLP_time_all(k)) / NLP_time_all(k)) * 100;
+    fprintf('  [T%02d] conv=%d it=%3.0f | FBGA tf=%.4fs cpu=%.4fs | NLP tf=%.4fs cpu=%.4fs | gap=%+.4f%%\n', ...
+        k, NLP_conv_all(k), NLP_iter_all(k), FBGA_time_all(k), FBGA_cpu_all(k), ...
+        NLP_time_all(k), NLP_cpu_all(k), gap_k);
+
+    snap = struct( ...
+        'k', k, ...
+        'y_data', y_data, 'cp_x', cp_x, 'cp_y', cp_y, ...
+        'path_y', path_y, 'path_gamma', path_gamma, 'path_kappa', path_kappa, ...
+        'v_fbga', v_fbga, 'eta_fbga', eta_fbga, 'delta_sb_fbga', delta_sb_fbga, ...
+        'alpha_fbga', alpha_fbga, 'nz_fbga', nz_fbga, ...
+        'v_opt', v_opt, 'eta_opt', eta_opt, 'delta_sb_opt', delta_sb_opt, ...
+        'alpha_opt', alpha_opt, 'nz_opt', nz_opt);
+    P_last = snap;
+    if k == PLOT_TERRAIN
+        P_target = snap;
+    end
 end
 
 %% 5. AVERAGES AND LATEX TABLE ROW
@@ -233,17 +310,62 @@ avg_fbga_cpu  = mean(FBGA_cpu_all(ok));   avg_nlp_cpu  = mean(NLP_cpu_all(ok));
 % Sign convention matches scenario2/3: (proposed - NLP)/NLP, negative = proposed better.
 gap_time = ((avg_fbga_time - avg_nlp_time) / avg_nlp_time) * 100;
 
-fprintf('\n=== SCENARIO 1 (n=%d terrains) ===\n', nnz(ok));
+fprintf('\n=== SCENARIO 1 (n=%d terrains, IPOPT converged=%d/%d) ===\n', ...
+    nnz(ok), nnz(NLP_conv_all(ok)), nnz(ok));
 fprintf('NLP  mean flight time : %.4f s | mean CPU: %.4f s\n', avg_nlp_time, avg_nlp_cpu);
 fprintf('FBGA mean flight time : %.4f s | mean CPU: %.4f s\n', avg_fbga_time, avg_fbga_cpu);
-fprintf('Optimality gap        : %%%.4f\n', gap_time);
+fprintf('Optimality gap        : %.4f%%\n', gap_time);
+if nnz(NLP_conv_all(ok)) < nnz(ok)
+    ok_c = ok & NLP_conv_all;
+    fprintf('--- Converged-only subset (n=%d) ---\n', nnz(ok_c));
+    avg_fc = mean(FBGA_time_all(ok_c)); avg_nc = mean(NLP_time_all(ok_c));
+    fprintf('NLP mean tf=%.4f s (CPU=%.4f s) | FBGA mean tf=%.4f s (CPU=%.4f s) | gap=%.4f%%\n', ...
+        avg_nc, mean(NLP_cpu_all(ok_c)), avg_fc, mean(FBGA_cpu_all(ok_c)), ((avg_fc - avg_nc)/avg_nc)*100);
+end
 fprintf('--- LATEX ---\n');
 fprintf('1: Fixed Path & NLP (CasADi) & %.4f & %.2f & N/A & %.4f & \\multirow{2}{*}{%.4f\\%%} \\\\\n', ...
     avg_nlp_cpu, avg_nlp_time, avg_nlp_time, gap_time);
 fprintf(' & Proposed FBGA & %.4f & %.4f & N/A & %.4f & \\\\ \\hline\n', ...
     avg_fbga_cpu, avg_fbga_time, avg_fbga_time);
 
-%% 6. FIGURE (last terrain solved)
+%% 6. ENVELOPE SANITY AUDIT & FIGURE (PLOT_TERRAIN = 8 by default)
+if isempty(P_target)
+    if isempty(P_last)
+        error('scenario1:NoValidTerrain', 'No feasible terrain was solved; cannot generate figure.');
+    end
+    warning('scenario1:PlotFallback', 'PLOT_TERRAIN=%d not available; falling back to terrain %d.', PLOT_TERRAIN, P_last.k);
+    P = P_last;
+else
+    P = P_target;
+end
+
+% Exact ISA troposphere operational curves along the path
+T_env      = max(216.65, 288.15 - 0.0065 .* P.path_y);
+rho_env    = 1.225 .* (1 - 0.0065 .* P.path_y ./ 288.15).^5.2558797 .* (288.15 ./ T_env);
+a_env      = sqrt(1.4 * 287 * T_env);
+v_mach_lim = min(limits.V_ne, limits.Mach_limit .* a_env);
+
+if USE_1G_STALL_FLOOR
+    v_stall_curve = sqrt((2 * params.m * params.g0) ./ (rho_env .* params.s_ref .* limits.CL_max_pos));
+else
+    A_pos = 0.5 .* rho_env .* params.s_ref .* limits.CL_max_pos - params.m .* P.path_kappa;
+    v_stall_curve = nan(size(P.path_y));
+    valid_pos = A_pos > 0;
+    v_stall_curve(valid_pos) = sqrt((params.m * params.g0 .* cos(P.path_gamma(valid_pos))) ./ A_pos(valid_pos));
+end
+x_stall_curve = x_grid;
+
+fprintf('\n--- Envelope & Plot Audit (Scenario 1, Terrain #%d) ---\n', P.k);
+fprintf('  gamma_deg   : [%.2f, %.2f] (limits [-22.50, +35.00], plot ylim [-26, 40])\n', ...
+    min(rad2deg(P.path_gamma)), max(rad2deg(P.path_gamma)));
+fprintf('  max(V/Vlim) : FBGA=%.4f | NLP=%.4f (V_lim=[%.1f, %.1f] m/s)\n', ...
+    max(P.v_fbga(:) ./ v_mach_lim(:)), max(P.v_opt(:) ./ v_mach_lim(:)), min(v_mach_lim), max(v_mach_lim));
+fprintf('  nz [g]      : FBGA=[%.2f, %.2f] | NLP=[%.2f, %.2f] (limits [-2.50, +4.00])\n', ...
+    min(P.nz_fbga), max(P.nz_fbga), min(P.nz_opt), max(P.nz_opt));
+fprintf('  alpha [deg] : FBGA=[%.2f, %.2f] | NLP=[%.2f, %.2f] (plot ylim [-14, 11])\n', ...
+    min(rad2deg(P.alpha_fbga)), max(rad2deg(P.alpha_fbga)), ...
+    min(rad2deg(P.alpha_opt)), max(rad2deg(P.alpha_opt)));
+
 XN = x_grid;   % NLP evaluation grid
 fig = figure('Units','inches','Position',[0.3 0.3 7.4 18],'Color','w','Visible','off');
 tiledlayout(7, 1, 'TileSpacing', 'compact', 'Padding', 'compact');
@@ -251,61 +373,64 @@ LW = 2.6;  FS_L = 17;  FS_T = 17;  FS_G = 15;
 C_NLP = '#0072BD';  C_PRO = '#D95319';
 
 % ---- (1) spatial trajectory ----
-nexttile; hold on; grid on; box on;
-hT  = plot(x_grid, y_data, 'Color', [0.6 0.6 0.6], 'LineWidth', 1.8);
-hFP = plot(x_grid, path_y, 'k-', 'LineWidth', 3.0);
-hCP = plot(cp_x, cp_y, 'ro', 'MarkerFaceColor', 'r', 'MarkerSize', 8);
-ylim([min(y_data)-60, max([path_y(:); y_data(:)])+300]);
+ax1 = nexttile; hold on; grid on; box on;
+hT  = plot(x_grid, P.y_data, 'Color', [0.6 0.6 0.6], 'LineWidth', 1.8);
+hFP = plot(x_grid, P.path_y, 'k-', 'LineWidth', 3.0);
+hCP = plot(P.cp_x, P.cp_y, 'ro', 'MarkerFaceColor', 'r', 'MarkerSize', 8);
+ylim([min(P.y_data)-60, max([P.path_y(:); P.y_data(:); P.cp_y(:)])+300]);
 legend([hT hFP hCP], {'Terrain', 'Flight path', 'Control points'}, ...
        'Interpreter','latex', 'FontSize', FS_G, 'Location', 'north', 'NumColumns', 3);
 ylabel('Altitude [m]', 'FontSize', FS_L);
 title('\textbf{Spatial Trajectory Profile}', 'FontSize', FS_T);
 
 % ---- (2) flight path angle ----
-nexttile; hold on; grid on; box on;
-plot(x_grid, rad2deg(path_gamma), 'Color', C_NLP, 'LineWidth', LW);
+ax2 = nexttile; hold on; grid on; box on;
+plot(x_grid, rad2deg(P.path_gamma), 'Color', C_NLP, 'LineWidth', LW);
+plot(x_grid, rad2deg(P.path_gamma), 'Color', C_PRO, 'LineStyle', '--', 'LineWidth', LW);
 yline(rad2deg(limits.gamma_min), 'k:', 'LineWidth', 1.6, 'HandleVisibility', 'off');
 yline(rad2deg(limits.gamma_max), 'k:', 'LineWidth', 1.6, 'HandleVisibility', 'off');
 ylabel('$\gamma$ [deg]', 'FontSize', FS_L);
+ylim([-26 40]);
 title('\textbf{Flight Path Angle}', 'FontSize', FS_T);
 
 % ---- (3) velocity profile (the shared legend handles are created here) ----
-nexttile; hold on; grid on; box on;
-hN = plot(XN, v_opt, 'Color', C_NLP, 'LineWidth', LW);
-hP = plot(x_grid, v_fbga, 'Color', C_PRO, 'LineStyle', '--', 'LineWidth', LW);
-hD = yline(limits.v_max, 'k:', 'LineWidth', 1.6);
-yline(limits.v_stall, 'k:', 'LineWidth', 1.6, 'HandleVisibility', 'off');
+ax3 = nexttile; hold on; grid on; box on;
+hN = plot(XN, P.v_opt, 'Color', C_NLP, 'LineWidth', LW);
+hP = plot(x_grid, P.v_fbga, 'Color', C_PRO, 'LineStyle', '--', 'LineWidth', LW);
+hD = plot(x_grid, v_mach_lim, 'k:', 'LineWidth', 1.6);
+plot(x_stall_curve, v_stall_curve, 'k:', 'LineWidth', 1.6, 'HandleVisibility', 'off');
 ylabel('Velocity [m/s]', 'FontSize', FS_L); ylim([50 350]);
 title('\textbf{Velocity Profile}', 'FontSize', FS_T);
 
 % ---- (4) normal acceleration ----
-nexttile; hold on; grid on; box on;
-plot(XN, nz_opt, 'Color', C_NLP, 'LineWidth', LW);
-plot(x_grid, nz_fbga, 'Color', C_PRO, 'LineStyle', '--', 'LineWidth', LW);
+ax4 = nexttile; hold on; grid on; box on;
+plot(XN, P.nz_opt, 'Color', C_NLP, 'LineWidth', LW);
+plot(x_grid, P.nz_fbga, 'Color', C_PRO, 'LineStyle', '--', 'LineWidth', LW);
 yline(limits.nz_max, 'k:', 'LineWidth', 1.6, 'HandleVisibility', 'off');
 yline(limits.nz_min, 'k:', 'LineWidth', 1.6, 'HandleVisibility', 'off');
 ylabel('$n_z$ [g]', 'FontSize', FS_L); ylim([-3 5]);
 title('\textbf{Normal Acceleration}', 'FontSize', FS_T);
 
 % ---- (5) throttle ----
-nexttile; hold on; grid on; box on;
-plot(XN, eta_opt, 'Color', C_NLP, 'LineWidth', LW);
-plot(x_grid, eta_fbga, 'Color', C_PRO, 'LineStyle', '--', 'LineWidth', LW);
+ax5 = nexttile; hold on; grid on; box on;
+plot(XN, P.eta_opt, 'Color', C_NLP, 'LineWidth', LW);
+plot(x_grid, P.eta_fbga, 'Color', C_PRO, 'LineStyle', '--', 'LineWidth', LW);
 ylabel('$\eta$ [-]', 'FontSize', FS_L); ylim([-0.1 1.15]);
 title('\textbf{Control Input: Throttle Setting}', 'FontSize', FS_T);
 
 % ---- (6) speed brake ----
-nexttile; hold on; grid on; box on;
-plot(XN, delta_sb_opt, 'Color', C_NLP, 'LineWidth', LW);
-plot(x_grid, delta_sb_fbga, 'Color', C_PRO, 'LineStyle', '--', 'LineWidth', LW);
+ax6 = nexttile; hold on; grid on; box on;
+plot(XN, P.delta_sb_opt, 'Color', C_NLP, 'LineWidth', LW);
+plot(x_grid, P.delta_sb_fbga, 'Color', C_PRO, 'LineStyle', '--', 'LineWidth', LW);
 ylabel('$\delta_{sb}$ [-]', 'FontSize', FS_L); ylim([-0.1 1.15]);
 title('\textbf{Control Input: Speed Brake}', 'FontSize', FS_T);
 
 % ---- (7) angle of attack (the x label appears only here) ----
-nexttile; hold on; grid on; box on;
-plot(XN, rad2deg(alpha_opt), 'Color', C_NLP, 'LineWidth', LW);
-plot(x_grid, rad2deg(alpha_fbga), 'Color', C_PRO, 'LineStyle', '--', 'LineWidth', LW);
+ax7 = nexttile; hold on; grid on; box on;
+plot(XN, rad2deg(P.alpha_opt), 'Color', C_NLP, 'LineWidth', LW);
+plot(x_grid, rad2deg(P.alpha_fbga), 'Color', C_PRO, 'LineStyle', '--', 'LineWidth', LW);
 ylabel('$\alpha$ [deg]', 'FontSize', FS_L);
+ylim([-14 11]);
 xlabel('Down-range Distance [m]', 'FontSize', FS_L);
 title('\textbf{Control Input: Angle of Attack}', 'FontSize', FS_T);
 
@@ -315,9 +440,10 @@ lg = legend([hN hP hD], {'NLP (CasADi)', 'Proposed (FBGA)', 'Operational limits'
             'Interpreter', 'latex', 'FontSize', FS_G, ...
             'Orientation', 'horizontal', 'NumColumns', 3);
 lg.Layout.Tile = 'south';
-set(findall(fig, 'Type', 'axes'), 'FontSize', FS_G, 'LineWidth', 1.3, ...
+set(findall(fig, 'Type', 'axes'), 'XLim', x_span, 'FontSize', FS_G, 'LineWidth', 1.3, ...
     'GridAlpha', 0.30, 'Layer', 'top', 'TickLabelInterpreter', 'latex');
 set(fig, 'PaperUnits', 'inches', 'PaperPositionMode', 'manual', ...
     'PaperPosition', [0 0 7.4 18], 'PaperSize', [7.4 18]);
-print(fig, 'scenario1', '-dpng', '-r600');
+print(fig, OUT_PNG, '-dpng', '-r600');
+fprintf('Saved figure: %s\n', OUT_PNG);
 close(fig);

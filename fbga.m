@@ -438,7 +438,7 @@ function [V_fin, V_lim, Nz, eta_profile, brake_profile, alpha_profile, V_acc, V_
     plot(x, V_acc, 'Color', 'blue', 'LineWidth', 3.5);
     xlabel("range [m]", "FontSize", 13);ylabel("Velocity [m/s]", "FontSize", 13);
     title("\textbf{Full Thrust Forward Integration}", "FontSize", 15, "Interpreter", "latex");
-    legend("$v_{lim}$", "$v_{acc}$", "FontSize", 11, "Location", "best", "Interpreter", "latex");
+    legend("$v_{lim}$", "$v_{fwd}$", "FontSize", 11, "Location", "best", "Interpreter", "latex");
     ylim([limits.v_stall limits.V_ne + 20]);
 
     subplot(4, 1, 3);
@@ -448,7 +448,7 @@ function [V_fin, V_lim, Nz, eta_profile, brake_profile, alpha_profile, V_acc, V_
     plot(x(V_acc_neq_line_idx), V_acc(V_acc_neq_line_idx), "LineStyle", "--", 'Color', 'blue', 'LineWidth', 2.0, "HandleVisibility", "off");
     xlabel("range [m]", "FontSize", 13);ylabel("Velocity [m/s]", "FontSize", 13);
     title("\textbf{Idle Thrust Backward Integration}", "FontSize", 15, "Interpreter", "latex");
-    legend("$v_{lim}$", "$v_{dec}$", "$v_{acc}$", "FontSize", 11, "Location", "best", "Interpreter", "latex");
+    legend("$v_{lim}$", "$v_{bwd}$", "$v_{fwd}$", "FontSize", 11, "Location", "best", "Interpreter", "latex");
     ylim([limits.v_stall limits.V_ne + 20]);
 
     subplot(4, 1, 4);
@@ -458,7 +458,7 @@ function [V_fin, V_lim, Nz, eta_profile, brake_profile, alpha_profile, V_acc, V_
     yline(1, 'k:', 'LineWidth', 1.5, 'HandleVisibility','off');
     xlabel("range [m]", "FontSize", 13);ylabel("Control Setting", "FontSize", 13);
     title("\textbf{Throttle and Speed Brake Profiles}", "FontSize", 15, "Interpreter", "latex");
-    legend('Throttle $\eta$', 'Speed Brake $\delta_{brake}$', 'Location', 'best', 'FontSize', 11, "Interpreter", "latex");
+    legend('Throttle $\eta$', 'Speed Brake $\delta_{sb}$', 'Location', 'best', 'FontSize', 11, "Interpreter", "latex");
     ylim([-0.1 1.1]);
 
     figure('Color', 'w', 'Name', 'Dynamic Load Factor Profile');

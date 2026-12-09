@@ -3,7 +3,7 @@
 MATLAB reference implementation for the paper
 
 > **Decoupled Trajectory Generation for Terrain Following Flights: A Deterministic Approach**
-> B. Tanyeri, İ. E. Uslu, Ü. C. Bekar, N. A. Güngör, F. Hashemzadeh, İ. Üstoğlu
+> B. Tanyeri, İ. E. Uslu, Ü. C. Bekar, F. Hashemzadeh, İ. Üstoğlu
 
 The code generates a minimum-time, terrain-masked trajectory for a fixed-wing aircraft in the
 vertical plane, without calling a numerical optimizer. The problem is decoupled into two stages
@@ -219,8 +219,7 @@ identical initial conditions so the comparison isolates the algorithmic differen
   title   = {Decoupled Trajectory Generation for Terrain Following Flights:
              A Deterministic Approach},
   author  = {Tanyeri, Bilgehan and Uslu, {\.I}brahim Enes and Bekar, {\"U}mit Can
-             and G{\"u}ng{\"o}r, Nuri Arda and Hashemzadeh, Farzad
-             and {\"U}sto{\u{g}}lu, {\.I}lker},
+             and Hashemzadeh, Farzad and {\"U}sto{\u{g}}lu, {\.I}lker},
   journal = {},
   year    = {},
   doi     = {}
